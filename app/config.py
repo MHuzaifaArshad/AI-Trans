@@ -12,18 +12,21 @@ class Settings:
     """Application settings loaded from environment variables."""
     
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY")
+    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY")
     API_KEY: str = os.getenv("API_KEY")
     ADMIN_KEY: str = os.getenv("ADMIN_KEY")
     
     # Allowed audio file extensions for transcription
     ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".webm"}
     
-    # Default Whisper model (Note: Groq doesn't support audio, using mock)
-    DEFAULT_WHISPER_MODEL = "mock-whisper"
+    # Default Whisper model
+    DEFAULT_WHISPER_MODEL = "whisper-1"
     
     def __init__(self):
         if not self.GROQ_API_KEY:
             raise ValueError("GROQ_API_KEY environment variable is required")
+        if not self.OPENAI_API_KEY:
+            raise ValueError("OPENAI_API_KEY environment variable is required")
         if not self.API_KEY:
             raise ValueError("API_KEY environment variable is required")
         if not self.ADMIN_KEY:
