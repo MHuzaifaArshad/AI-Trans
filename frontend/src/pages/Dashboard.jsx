@@ -34,6 +34,13 @@ const Dashboard = ({ onLogout }) => {
 
   const initializeSession = async () => {
     try {
+      // Only connect if API key exists (user logged in)
+      if (!currentUser?.apiKey) {
+        toast.error('Please log in to start a voice session');
+        setIsConnected(false);
+        setConnectionStatus('disconnected');
+        return;
+      }
       const sessionId = utils.generateSessionId();
       setCurrentSession(sessionId);
       
@@ -68,6 +75,20 @@ const Dashboard = ({ onLogout }) => {
     console.log('WebSocket message received:', data);
     
     switch (data.type) {
+      case 'auth_ok':
+        setIsConnected(true);
+        setConnectionStatus('authenticated');
+        toast.success('WebSocket authenticated');
+        break;
+      case 'echo':
+        // no-op, debug echo
+        break;
+      case 'info':
+        if (data.message) toast.success(data.message);
+        break;
+      case 'error':
+        if (data.message) toast.error(data.message);
+        break;
       case 'transcription':
         addMessage({
           id: Date.now(),
@@ -105,10 +126,6 @@ const Dashboard = ({ onLogout }) => {
         toast.info(`Speaker left the conversation`);
         break;
         
-      case 'error':
-        toast.error(data.message || 'An error occurred');
-        break;
-        
       default:
         console.log('Unknown message type:', data.type);
     }
@@ -136,37 +153,108 @@ const Dashboard = ({ onLogout }) => {
     setMessages(prev => [...prev, message]);
   };
 
-  const handleAudioMessage = (audioBlob) => {
-    if (wsRef.current) {
-      wsRef.current.sendAudio(audioBlob);
-      
-      // Add placeholder message
+  const handleAudioMessage = async (audioBlob) => {
+    try {
+      // Show placeholder
       addMessage({
         id: Date.now(),
         content: 'Processing voice input...',
         speaker: 'You',
         type: 'processing',
         timestamp: new Date().toISOString(),
-        emotion: 'neutral'
+        emotion: 'neutral',
+        sender_type: 'user'
       });
-    }
-  };
 
-  const handleTextMessage = (text) => {
-    if (wsRef.current) {
-      wsRef.current.send({
-        type: 'text',
-        content: text
+      // Transcribe via HTTP
+      const formData = new FormData();
+      formData.append('file', audioBlob, 'audio.webm');
+      const transcribeRes = await fetch('http://localhost:8000/transcribe', {
+        method: 'POST',
+        headers: { 'X-API-Key': localStorage.getItem('voice_ai_api_key') || 'fast_API_KEY' },
+        body: formData
       });
-      
+      if (!transcribeRes.ok) throw new Error('Transcription failed');
+      const tr = await transcribeRes.json();
+      const text = tr.transcription || tr.text || '';
+
+      // Show user transcription
       addMessage({
         id: Date.now(),
         content: text,
         speaker: 'You',
-        type: 'text',
+        type: 'transcription',
         timestamp: new Date().toISOString(),
-        emotion: 'neutral'
+        emotion: 'neutral',
+        sender_type: 'user'
       });
+
+      // Chat via HTTP
+      const chatRes = await fetch('http://localhost:8000/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': localStorage.getItem('voice_ai_api_key') || 'fast_API_KEY'
+        },
+        body: JSON.stringify({
+          model: 'llama-3.1-8b-instant',
+          messages: [{ role: 'user', content: text }]
+        })
+      });
+      if (!chatRes.ok) throw new Error('Chat failed');
+      const ai = await chatRes.json();
+      addMessage({
+        id: Date.now(),
+        content: ai.reply,
+        speaker: 'AI Assistant',
+        type: 'response',
+        timestamp: new Date().toISOString(),
+        emotion: 'neutral',
+        sender_type: 'bot'
+      });
+    } catch (e) {
+      console.error('Voice processing failed:', e);
+      toast.error('Voice processing failed');
+    }
+  };
+
+  const handleTextMessage = async (text) => {
+    if (!text.trim()) return;
+    addMessage({
+      id: Date.now(),
+      content: text,
+      speaker: 'You',
+      type: 'text',
+      timestamp: new Date().toISOString(),
+      emotion: 'neutral',
+      sender_type: 'user'
+    });
+    try {
+      const response = await fetch('http://localhost:8000/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': localStorage.getItem('voice_ai_api_key') || 'fast_API_KEY'
+        },
+        body: JSON.stringify({
+          model: 'llama-3.1-8b-instant',
+          messages: [{ role: 'user', content: text }]
+        })
+      });
+      if (!response.ok) throw new Error('Chat failed');
+      const ai = await response.json();
+      addMessage({
+        id: Date.now(),
+        content: ai.reply,
+        speaker: 'AI Assistant',
+        type: 'response',
+        timestamp: new Date().toISOString(),
+        emotion: 'neutral',
+        sender_type: 'bot'
+      });
+    } catch (e) {
+      console.error('Chat failed:', e);
+      toast.error('Chat failed');
     }
   };
 
@@ -233,6 +321,17 @@ const Dashboard = ({ onLogout }) => {
           >
             <Settings className="w-5 h-5" />
           </motion.button>
+
+          {/* Navigate to simple multi-language room */}
+          <motion.a
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            href="/simple-ml"
+            className="btn-secondary p-2"
+            title="Open Simple Multi-Language Room"
+          >
+            <Users className="w-5 h-5" />
+          </motion.a>
           
           <motion.button
             whileHover={{ scale: 1.05 }}
@@ -273,6 +372,10 @@ const Dashboard = ({ onLogout }) => {
             isRecording={isRecording}
             setIsRecording={setIsRecording}
           />
+          <div className="text-xs text-slate-400 mt-2">
+            Voice in this dashboard performs on-demand transcription and AI chat (not translation).
+            For real-time 2-person translation with TTS, use the Simple Multi-Language page (top-right icon).
+          </div>
         </motion.div>
       </div>
 

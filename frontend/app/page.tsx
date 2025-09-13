@@ -1,13 +1,11 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import ChatWindow from '@/components/ChatWindow'
-import VoiceRecorder from '@/components/VoiceRecorder'
-import SettingsPanel from '@/components/SettingsPanel'
-import SessionHistory from '@/components/SessionHistory'
-import ParticleBackground from '@/components/ParticleBackground'
-import WaveformVisualizer from '@/components/WaveformVisualizer'
+import ChatWindow from '../src/components/ChatWindow'
+import VoiceRecorder from '../src/components/VoiceRecorder'
+import SettingsPanel from '../src/components/SettingsPanel'
+import SessionHistory from '../src/components/SessionHistory'
 import toast, { Toaster } from 'react-hot-toast'
 
 export default function Home() {
@@ -15,7 +13,8 @@ export default function Home() {
   const [messages, setMessages] = useState([
     {
       id: '1',
-      type: 'ai',
+      type: 'response',
+      sender_type: 'bot',
       content: 'Hello! I\'m your Voice AI assistant. How can I help you today?',
       timestamp: new Date(),
       emotion: 'happy'
@@ -64,12 +63,12 @@ export default function Home() {
     try {
       // Transcribe audio
       const formData = new FormData()
-      formData.append('audio', audioBlob, 'recording.wav')
+      formData.append('file', audioBlob, 'recording.webm')
       
-      const transcribeResponse = await fetch('/api/v1/stt/transcribe', {
+      const transcribeResponse = await fetch('http://localhost:8000/transcribe', {
         method: 'POST',
         headers: {
-          'X-API-Key': process.env.NEXT_PUBLIC_API_KEY || 'test_api_key'
+          'X-API-Key': process.env.NEXT_PUBLIC_API_KEY || 'fast_API_KEY'
         },
         body: formData
       })
@@ -77,45 +76,50 @@ export default function Home() {
       if (transcribeResponse.ok) {
         const transcription = await transcribeResponse.json()
         
-        // Add user message
+        // Add user message (ensure ChatBubble recognizes sender_type)
         const userMessage = {
           id: Date.now().toString(),
-          type: 'user',
-          content: transcription.transcript,
+          type: 'text',
+          sender_type: 'user',
+          content: (transcription && (transcription.transcription || transcription.text)) || '',
           timestamp: new Date(),
-          audioBlob: audioBlob
+          audioBlob: audioBlob,
+          emotion: 'neutral'
         }
         setMessages(prev => [...prev, userMessage])
         
         // Get AI response
-        const chatResponse = await fetch('/api/v1/chat', {
+        const chatResponse = await fetch('http://localhost:8000/chat', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-API-Key': process.env.NEXT_PUBLIC_API_KEY || 'test_api_key'
+            'X-API-Key': process.env.NEXT_PUBLIC_API_KEY || 'fast_API_KEY'
           },
           body: JSON.stringify({
-            message: transcription.transcript,
-            session_id: currentSession?.session_id || 'default'
+            model: 'llama-3.1-8b-instant',
+            messages: [
+              { role: 'user', content: userMessage.content }
+            ]
           })
         })
         
         if (chatResponse.ok) {
           const aiResponse = await chatResponse.json()
           
-          // Add AI message
+          // Add AI message (ensure sender_type is 'bot')
           const aiMessage = {
             id: (Date.now() + 1).toString(),
-            type: 'ai',
-            content: aiResponse.response,
+            type: 'response',
+            sender_type: 'bot',
+            content: aiResponse.reply,
             timestamp: new Date(),
-            emotion: aiResponse.emotion || 'neutral'
+            emotion: 'neutral'
           }
           setMessages(prev => [...prev, aiMessage])
           
           // Speak the response
           if ('speechSynthesis' in window) {
-            const utterance = new SpeechSynthesisUtterance(aiResponse.response)
+            const utterance = new SpeechSynthesisUtterance(aiResponse.reply)
             utterance.lang = selectedLanguage
             speechSynthesis.speak(utterance)
           }
@@ -134,38 +138,43 @@ export default function Home() {
     
     setIsProcessing(true)
     try {
-      // Add user message
+      // Add user message (ensure ChatBubble recognizes sender_type)
       const userMessage = {
         id: Date.now().toString(),
-        type: 'user',
+        type: 'text',
+        sender_type: 'user',
         content: text,
-        timestamp: new Date()
+        timestamp: new Date(),
+        emotion: 'neutral'
       }
       setMessages(prev => [...prev, userMessage])
       
       // Get AI response
-      const response = await fetch('/api/v1/chat', {
+      const response = await fetch('http://localhost:8000/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-API-Key': process.env.NEXT_PUBLIC_API_KEY || 'test_api_key'
+          'X-API-Key': process.env.NEXT_PUBLIC_API_KEY || 'fast_API_KEY'
         },
         body: JSON.stringify({
-          message: text,
-          session_id: currentSession?.session_id || 'default'
+          model: 'llama-3.1-8b-instant',
+          messages: [
+            { role: 'user', content: text }
+          ]
         })
       })
       
       if (response.ok) {
         const aiResponse = await response.json()
         
-        // Add AI message
+        // Add AI message (ensure sender_type is 'bot')
         const aiMessage = {
           id: (Date.now() + 1).toString(),
-          type: 'ai',
-          content: aiResponse.response,
+          type: 'response',
+          sender_type: 'bot',
+          content: aiResponse.reply,
           timestamp: new Date(),
-          emotion: aiResponse.emotion || 'neutral'
+          emotion: 'neutral'
         }
         setMessages(prev => [...prev, aiMessage])
       }
@@ -179,7 +188,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-dark-900 via-primary-900 to-secondary-900 text-white relative overflow-hidden">
-      <ParticleBackground />
+      {/* Particle background disabled in this app variant */}
       
       {/* Header */}
       <motion.header 
@@ -245,8 +254,9 @@ export default function Home() {
           >
             <ChatWindow 
               messages={messages}
-              onTextInput={handleTextInput}
-              isProcessing={isProcessing}
+              onSendMessage={handleTextInput}
+              isConnected={true}
+              speakers={[]}
             />
           </motion.div>
           
@@ -261,22 +271,14 @@ export default function Home() {
             <div className="glass-morphism rounded-2xl p-6">
               <h3 className="text-lg font-semibold mb-4 text-center">Voice Control</h3>
               <VoiceRecorder 
-                onVoiceInput={handleVoiceInput}
+                onVoiceMessage={handleVoiceInput}
+                isConnected={true}
                 isRecording={isRecording}
                 setIsRecording={setIsRecording}
-                audioLevel={audioLevel}
-                setAudioLevel={setAudioLevel}
               />
             </div>
             
-            {/* Waveform Visualizer */}
-            <div className="glass-morphism rounded-2xl p-6">
-              <h3 className="text-lg font-semibold mb-4 text-center">Audio Visualization</h3>
-              <WaveformVisualizer 
-                isRecording={isRecording}
-                audioLevel={audioLevel}
-              />
-            </div>
+            {/* Waveform Visualizer temporarily disabled */}
             
             {/* Quick Actions */}
             <div className="glass-morphism rounded-2xl p-6">
@@ -323,10 +325,14 @@ export default function Home() {
           <SettingsPanel 
             isOpen={showSettings}
             onClose={() => setShowSettings(false)}
-            selectedLanguage={selectedLanguage}
-            setSelectedLanguage={setSelectedLanguage}
-            selectedVoice={selectedVoice}
-            setSelectedVoice={setSelectedVoice}
+            settings={{
+              general: { language: selectedLanguage },
+              voice: { model: selectedVoice }
+            }}
+            onUpdateSettings={(s) => {
+              if (s?.general?.language) setSelectedLanguage(s.general.language)
+              if (s?.voice?.model) setSelectedVoice(s.voice.model)
+            }}
           />
         )}
       </AnimatePresence>
@@ -335,9 +341,9 @@ export default function Home() {
       <AnimatePresence>
         {showHistory && (
           <SessionHistory 
-            isOpen={showHistory}
-            onClose={() => setShowHistory(false)}
-            currentSession={currentSession}
+            sessions={[]}
+            onLoadSession={() => {}}
+            onDeleteSession={() => {}}
           />
         )}
       </AnimatePresence>

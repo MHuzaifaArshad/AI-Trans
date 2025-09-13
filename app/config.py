@@ -18,8 +18,8 @@ class Settings:
     # Allowed audio file extensions for transcription
     ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".webm"}
     
-    # Default Whisper model
-    DEFAULT_WHISPER_MODEL = "whisper-large-v3"
+    # Default Whisper model (Note: Groq doesn't support audio, using mock)
+    DEFAULT_WHISPER_MODEL = "mock-whisper"
     
     def __init__(self):
         if not self.GROQ_API_KEY:

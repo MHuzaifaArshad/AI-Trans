@@ -11,20 +11,41 @@ const useMultiLanguageWebSocket = (roomId, userId, userLanguage) => {
 
   const connect = useCallback(() => {
     if (!roomId || !userId || !userLanguage) return;
+    
+    // Prevent multiple simultaneous connections
+    if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
+      console.log('WebSocket already connecting or connected, skipping...');
+      return;
+    }
 
     try {
-      const wsUrl = `ws://localhost:8001/api/v2/ws/multi-language/${roomId}`;
+      const wsUrl = `ws://localhost:8000/api/v2/ws/multi-language/${roomId}`;
+      console.log('Connecting to WebSocket:', wsUrl);
       const ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
         console.log('WebSocket connected to room:', roomId);
+        console.log('User info:', { userId, userLanguage });
         
         // Send initial connection message with user info
         ws.send(JSON.stringify({
           user_id: userId,
           language: userLanguage
         }));
-        
+        // Optimistically add self to users
+        setRoomUsers(prev => {
+          const exists = prev.find(u => u.user_id === userId);
+          return exists ? prev : [...prev, { user_id: userId, language: userLanguage }];
+        });
+
+        // Fetch current users list
+        fetch(`http://localhost:8000/api/v2/rooms/${roomId}/users`).then(r => r.json()).then(data => {
+          console.log('Fetched room users:', data);
+          if (Array.isArray(data.users)) {
+            setRoomUsers(data.users);
+          }
+        }).catch(() => {});
+
         setIsConnected(true);
         setIsReconnecting(false);
         reconnectAttemptsRef.current = 0;
@@ -38,6 +59,11 @@ const useMultiLanguageWebSocket = (roomId, userId, userLanguage) => {
           switch (data.type) {
             case 'connected':
               console.log('Successfully connected to room');
+              // Ensure own presence
+              setRoomUsers(prev => {
+                const exists = prev.find(u => u.user_id === data.user_id);
+                return exists ? prev : [...prev, { user_id: data.user_id, language: data.language }];
+              });
               break;
               
             case 'message':
@@ -95,11 +121,22 @@ const useMultiLanguageWebSocket = (roomId, userId, userLanguage) => {
         setIsConnected(false);
         setSocket(null);
 
-        // Attempt to reconnect if not intentionally closed
-        if (event.code !== 1000 && reconnectAttemptsRef.current < maxReconnectAttempts) {
+        // Only attempt to reconnect if not intentionally closed and not already reconnecting
+        if (event.code !== 1000 && 
+            event.code !== 1001 && // going away
+            event.code !== 1005 && // no status code
+            !isReconnecting && 
+            reconnectAttemptsRef.current < maxReconnectAttempts) {
           setIsReconnecting(true);
           reconnectAttemptsRef.current += 1;
-          setTimeout(() => connect(), 2000 * reconnectAttemptsRef.current);
+          console.log(`Reconnecting... Attempt ${reconnectAttemptsRef.current}`);
+          setTimeout(() => {
+            if (reconnectAttemptsRef.current <= maxReconnectAttempts) {
+              connect();
+            }
+          }, 2000 * reconnectAttemptsRef.current);
+        } else if (reconnectAttemptsRef.current >= maxReconnectAttempts) {
+          console.log('Max reconnection attempts reached');
         }
       };
 
@@ -123,20 +160,58 @@ const useMultiLanguageWebSocket = (roomId, userId, userLanguage) => {
   }, [socket]);
 
   const sendMessage = useCallback((content) => {
-    if (socket && isConnected) {
+    if (socket && isConnected && socket.readyState === WebSocket.OPEN) {
       const message = {
         type: 'chat',
         content: content,
         timestamp: new Date().toISOString()
       };
+      console.log('Sending message:', message);
+      console.log('Current user language:', userLanguage);
       socket.send(JSON.stringify(message));
       return true;
     }
     return false;
-  }, [socket, isConnected]);
+  }, [socket, isConnected, userLanguage]);
+
+  // Speak translated messages in user's language
+  useEffect(() => {
+    if (!('speechSynthesis' in window)) return;
+    if (!messages.length) return;
+    const last = messages[messages.length - 1];
+    // Only speak messages that are targeted to this language and not sent by me
+    if (last.user_id !== userId && last.language === userLanguage && !last.is_original) {
+      const utterance = new SpeechSynthesisUtterance(last.content);
+      
+      // Map language codes to proper BCP-47 codes for TTS
+      const languageMap = {
+        'en': 'en-US',
+        'es': 'es-ES', 
+        'fr': 'fr-FR',
+        'de': 'de-DE',
+        'it': 'it-IT',
+        'pt': 'pt-PT',
+        'ru': 'ru-RU',
+        'zh': 'zh-CN',
+        'ja': 'ja-JP',
+        'ko': 'ko-KR'
+      };
+      
+      utterance.lang = languageMap[userLanguage] || 'en-US';
+      utterance.rate = 0.9;
+      utterance.pitch = 1.0;
+      
+      console.log(`Speaking translated message in ${utterance.lang}: ${last.content}`);
+      try { 
+        window.speechSynthesis.speak(utterance); 
+      } catch (error) {
+        console.error('TTS error:', error);
+      }
+    }
+  }, [messages, userId, userLanguage]);
 
   const sendTyping = useCallback((isTyping) => {
-    if (socket && isConnected) {
+    if (socket && isConnected && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({
         type: 'typing',
         is_typing: isTyping
@@ -148,7 +223,7 @@ const useMultiLanguageWebSocket = (roomId, userId, userLanguage) => {
   useEffect(() => {
     connect();
     return () => disconnect();
-  }, [connect, disconnect]);
+  }, [roomId, userId, userLanguage]);
 
   // Cleanup on unmount
   useEffect(() => {

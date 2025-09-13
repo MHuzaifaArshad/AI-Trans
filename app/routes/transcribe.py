@@ -15,14 +15,20 @@ async def transcribe(file: UploadFile = File(...)):
     Accepts audio file upload, returns transcription result.
     """
     try:
+        print(f"Transcription request received: filename={file.filename}, content_type={file.content_type}")
         result = await transcribe_audio(file)
+        print(f"Transcription successful: {result}")
         return result
     except ValueError as e:
+        print(f"Transcription ValueError: {e}")
         return JSONResponse(
             status_code=400,
             content={"status": "error", "detail": str(e)}
         )
     except Exception as e:
+        print(f"Transcription Exception: {e}")
+        import traceback
+        traceback.print_exc()
         return JSONResponse(
             status_code=500,
             content={"status": "error", "detail": str(e)}

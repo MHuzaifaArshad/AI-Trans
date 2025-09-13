@@ -34,7 +34,11 @@ export class VoiceWebSocket {
       
       this.ws.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data);
+          let payload = event.data;
+          if (typeof payload === 'string' && payload.startsWith('Echo: ')) {
+            payload = payload.slice(6);
+          }
+          const data = typeof payload === 'string' ? JSON.parse(payload) : payload;
           this.onMessage?.(data);
         } catch (error) {
           console.error('Failed to parse WebSocket message:', error);
@@ -103,6 +107,7 @@ export class AudioRecorder {
     this.stream = null;
     this.chunks = [];
     this.isRecording = false;
+    this._stopResolver = null;
   }
 
   async startRecording() {
@@ -130,8 +135,17 @@ export class AudioRecorder {
       
       this.mediaRecorder.onstop = () => {
         const audioBlob = new Blob(this.chunks, { type: 'audio/webm' });
-        this.onDataAvailable?.(audioBlob);
-        this.chunks = [];
+        try {
+          if (typeof this.onDataAvailable === 'function') {
+            this.onDataAvailable(audioBlob);
+          }
+        } finally {
+          if (this._stopResolver) {
+            this._stopResolver(audioBlob);
+            this._stopResolver = null;
+          }
+          this.chunks = [];
+        }
       };
       
       this.mediaRecorder.start();
@@ -143,15 +157,23 @@ export class AudioRecorder {
   }
 
   stopRecording() {
-    if (this.mediaRecorder && this.isRecording) {
-      this.mediaRecorder.stop();
-      this.isRecording = false;
-      
-      if (this.stream) {
-        this.stream.getTracks().forEach(track => track.stop());
-        this.stream = null;
+    return new Promise((resolve, reject) => {
+      try {
+        this._stopResolver = resolve;
+        if (this.mediaRecorder && this.isRecording) {
+          this.mediaRecorder.stop();
+          this.isRecording = false;
+          if (this.stream) {
+            this.stream.getTracks().forEach(track => track.stop());
+            this.stream = null;
+          }
+        } else {
+          resolve(null);
+        }
+      } catch (err) {
+        reject(err);
       }
-    }
+    });
   }
 
   getAudioLevel() {
@@ -219,8 +241,14 @@ export const startRecording = () => {
 export const stopRecording = () => {
   return new Promise((resolve, reject) => {
     if (recorderInstance) {
-      recorderInstance.onAudioReady = resolve;
-      recorderInstance.stopRecording();
+      try {
+        recorderInstance
+          .stopRecording()
+          .then((blob) => resolve(blob))
+          .catch(reject);
+      } catch (err) {
+        reject(err);
+      }
     } else {
       reject(new Error('No recording in progress'));
     }

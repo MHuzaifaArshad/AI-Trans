@@ -171,6 +171,21 @@ function App() {
                 </motion.div>
               }
             />
+
+            <Route
+              path="/simple-ml"
+              element={
+                <motion.div
+                  key="simple-ml"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.3 }}
+                >
+                  <SimpleMultiLanguageDashboard user={user || {username: 'Guest'}} onLogout={handleLogout} />
+                </motion.div>
+              }
+            />
             
             <Route
               path="/"

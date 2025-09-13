@@ -19,8 +19,7 @@ class MultiLanguageManager:
         self.user_languages: Dict[str, str] = {}  # user_id -> language_code
         
     async def connect(self, websocket: WebSocket, room_id: str, user_id: str, language: str):
-        await websocket.accept()
-        
+        logging.debug(f"connect: room={room_id} user={user_id} lang={language}")
         if room_id not in self.rooms:
             self.rooms[room_id] = {}
         
@@ -36,6 +35,7 @@ class MultiLanguageManager:
         }, exclude_user=user_id)
         
     def disconnect(self, room_id: str, user_id: str):
+        logging.debug(f"disconnect: room={room_id} user={user_id}")
         if room_id in self.rooms and user_id in self.rooms[room_id]:
             del self.rooms[room_id][user_id]
             if user_id in self.user_languages:
@@ -46,6 +46,7 @@ class MultiLanguageManager:
                 del self.rooms[room_id]
                 
     async def broadcast_to_room(self, room_id: str, message: dict, exclude_user: str = None):
+        logging.debug(f"broadcast: room={room_id} type={message.get('type')} exclude={exclude_user}")
         if room_id not in self.rooms:
             return
             
@@ -77,23 +78,31 @@ except Exception as e:
 
 async def translate_text(text: str, target_language: str) -> str:
     """Simple translation using Groq"""
+    print(f"translate_text called: text='{text}', target_language='{target_language}'")
+    
     if not groq_client:
+        print("Groq client not initialized, returning original text")
         return text
         
     try:
         # Simple translation prompt
         prompt = f"Translate this text to {target_language}. Only return the translation, no explanation:\n\n{text}"
+        print(f"Translation prompt: {prompt}")
         
         response = groq_client.chat.completions.create(
-            model="llama-3.1-70b-versatile",
+            model="llama-3.1-8b-instant",
             messages=[{"role": "user", "content": prompt}],
             max_tokens=512,
             temperature=0.3
         )
         
-        return response.choices[0].message.content.strip()
+        translated = response.choices[0].message.content.strip()
+        print(f"Translation result: '{translated}'")
+        return translated
     except Exception as e:
-        logging.error(f"Translation error: {e}")
+        print(f"Translation error: {e}")
+        import traceback
+        traceback.print_exc()
         return text
 
 @router.websocket("/ws/multi-language/{room_id}")
@@ -102,32 +111,62 @@ async def multi_language_websocket(websocket: WebSocket, room_id: str):
     user_id = None
     
     try:
-        # Wait for initial connection message with user info
+        # Accept connection first
         await websocket.accept()
         
         # Wait for user info
-        init_data = await websocket.receive_text()
-        init_message = json.loads(init_data)
+        init_raw = await websocket.receive_text()
+        logging.debug(f"init: room={room_id} raw={init_raw}")
+        try:
+            init_message = json.loads(init_raw)
+        except Exception:
+            await websocket.send_text(json.dumps({
+                "type": "error",
+                "message": "Invalid init payload"
+            }))
+            await websocket.close()
+            return
         
         user_id = init_message.get("user_id", f"user_{len(multi_lang_manager.user_languages) + 1}")
         language = init_message.get("language", "en")
+        
+        # Enforce max 2 users per room - check before connecting
+        if room_id in multi_lang_manager.rooms and len(multi_lang_manager.rooms[room_id]) >= 2:
+            await websocket.send_text(json.dumps({
+                "type": "error",
+                "message": "Room is full (max 2 users)."
+            }))
+            await websocket.close()
+            return
         
         # Connect user to room
         await multi_lang_manager.connect(websocket, room_id, user_id, language)
         
         # Send welcome message
-        await websocket.send_text(json.dumps({
-            "type": "connected",
-            "message": f"Connected to room {room_id} as {user_id}",
-            "user_id": user_id,
-            "room_id": room_id,
-            "language": language
-        }))
+        try:
+            await websocket.send_text(json.dumps({
+                "type": "connected",
+                "message": f"Connected to room {room_id} as {user_id}",
+                "user_id": user_id,
+                "room_id": room_id,
+                "language": language
+            }))
+        except Exception:
+            multi_lang_manager.disconnect(room_id, user_id)
+            return
         
         # Listen for messages
         while True:
-            data = await websocket.receive_text()
-            message = json.loads(data)
+            raw = await websocket.receive_text()
+            logging.debug(f"recv: room={room_id} user={user_id} raw={raw}")
+            try:
+                message = json.loads(raw)
+            except Exception:
+                await websocket.send_text(json.dumps({
+                    "type": "error",
+                    "message": "Invalid message format"
+                }))
+                continue
             
             message_type = message.get("type", "chat")
             content = message.get("content", "")
@@ -146,25 +185,34 @@ async def multi_language_websocket(websocket: WebSocket, room_id: str):
                 # Send to all users in room
                 if room_id in multi_lang_manager.rooms:
                     translation_tasks = []
+                    user_language = multi_lang_manager.user_languages[user_id]
+                    
+                    print(f"Processing message from {user_id} in {user_language}: '{content}'")
+                    print(f"Room users: {list(multi_lang_manager.rooms[room_id].keys())}")
+                    print(f"User languages: {multi_lang_manager.user_languages}")
                     
                     for target_user_id, target_websocket in multi_lang_manager.rooms[room_id].items():
                         target_language = multi_lang_manager.user_languages.get(target_user_id, "en")
-                        user_language = multi_lang_manager.user_languages[user_id]
+                        
+                        print(f"Target user: {target_user_id}, target_lang: {target_language}, user_lang: {user_language}")
                         
                         if target_user_id == user_id:
                             # Send original to sender
+                            print(f"Sending original to sender: {target_user_id}")
                             try:
                                 await target_websocket.send_text(json.dumps(original_message))
-                            except:
-                                pass
+                            except Exception as e:
+                                print(f"Failed to send original to sender: {e}")
                         elif target_language == user_language:
                             # Same language, send original
+                            print(f"Sending original to same language user: {target_user_id}")
                             try:
                                 await target_websocket.send_text(json.dumps(original_message))
-                            except:
-                                pass
+                            except Exception as e:
+                                print(f"Failed to send original to same language user: {e}")
                         else:
                             # Different language, translate
+                            print(f"Translating for user {target_user_id} from {user_language} to {target_language}")
                             translation_tasks.append(
                                 send_translated_message(
                                     target_websocket, content, target_language, 
@@ -174,6 +222,7 @@ async def multi_language_websocket(websocket: WebSocket, room_id: str):
                     
                     # Execute translations in parallel
                     if translation_tasks:
+                        logging.info(f"Executing {len(translation_tasks)} translation tasks")
                         await asyncio.gather(*translation_tasks, return_exceptions=True)
             
             elif message_type == "typing":
@@ -193,14 +242,16 @@ async def multi_language_websocket(websocket: WebSocket, room_id: str):
                 "message": f"User {user_id} left the room"
             })
     except Exception as e:
-        logging.error(f"WebSocket error: {e}")
+        logging.exception(f"WebSocket error: {e}")
         if user_id:
             multi_lang_manager.disconnect(room_id, user_id)
 
 async def send_translated_message(websocket: WebSocket, content: str, target_language: str, sender_id: str, timestamp: str):
     """Send translated message to a specific websocket"""
     try:
+        print(f"Translating '{content}' to {target_language}")
         translated_content = await translate_text(content, target_language)
+        print(f"Translation result: '{translated_content}'")
         
         translated_message = {
             "type": "message",
@@ -212,9 +263,12 @@ async def send_translated_message(websocket: WebSocket, content: str, target_lan
             "timestamp": timestamp
         }
         
+        print(f"Sending translated message: {translated_message}")
         await websocket.send_text(json.dumps(translated_message))
     except Exception as e:
-        logging.error(f"Failed to send translated message: {e}")
+        print(f"Failed to send translated message: {e}")
+        import traceback
+        traceback.print_exc()
 
 @router.get("/rooms/{room_id}/users")
 async def get_room_users(room_id: str):

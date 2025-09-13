@@ -49,6 +49,62 @@ const SimpleMultiLanguageDashboard = ({ user, onLogout }) => {
     setMessageText('');
   };
 
+  // Voice input: capture mic and send STT->WS
+  const handleVoiceToText = async () => {
+    try {
+      console.log('Starting voice input...');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      const chunks = [];
+      
+      mediaRecorder.ondataavailable = (e) => { 
+        if (e.data.size > 0) chunks.push(e.data); 
+      };
+      
+      mediaRecorder.onstop = async () => {
+        try {
+          const blob = new Blob(chunks, { type: 'audio/webm' });
+          const formData = new FormData();
+          formData.append('file', blob, 'audio.webm');
+          
+          console.log('Sending audio for transcription...');
+          const stt = await fetch('http://localhost:8000/transcribe', {
+            method: 'POST',
+            headers: { 'X-API-Key': localStorage.getItem('voice_ai_api_key') || 'fast_API_KEY' },
+            body: formData
+          });
+          
+          if (stt.ok) {
+            const data = await stt.json();
+            const text = data.transcription || data.text || '';
+            console.log('Transcription result:', text);
+            if (text) {
+              sendMessage(text);
+            } else {
+              console.warn('No transcription text received');
+            }
+          } else {
+            console.error('Transcription failed:', stt.status, stt.statusText);
+          }
+        } catch (error) {
+          console.error('Error processing voice input:', error);
+        } finally {
+          stream.getTracks().forEach(t => t.stop());
+        }
+      };
+      
+      mediaRecorder.start();
+      console.log('Recording started, will stop in 3 seconds...');
+      setTimeout(() => {
+        mediaRecorder.stop();
+        console.log('Recording stopped');
+      }, 3000);
+    } catch (error) {
+      console.error('Voice input failed:', error);
+      alert('Voice input failed. Please check microphone permissions.');
+    }
+  };
+
   const getLanguageName = (code) => {
     return LANGUAGES.find(lang => lang.code === code)?.name || code;
   };
@@ -200,6 +256,17 @@ const SimpleMultiLanguageDashboard = ({ user, onLogout }) => {
               className="flex-1 px-4 py-3 bg-white/10 border border-white/20 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:border-blue-400"
               disabled={!isConnected}
             />
+            <motion.button
+              type="button"
+              onClick={handleVoiceToText}
+              disabled={!isConnected}
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              className="px-4 py-3 bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed rounded-lg transition-colors"
+              title="Voice Input (3 seconds)"
+            >
+              🎤
+            </motion.button>
             <motion.button
               type="submit"
               disabled={!isConnected || !messageText.trim()}

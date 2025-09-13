@@ -74,8 +74,9 @@ const VoiceRecorder = ({ isConnected, onVoiceMessage, isRecording, setIsRecordin
     if (animationRef.current) {
       cancelAnimationFrame(animationRef.current);
     }
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
+    // Guard: only close if state is running
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      try { audioContextRef.current.close(); } catch (e) {}
     }
   };
 
