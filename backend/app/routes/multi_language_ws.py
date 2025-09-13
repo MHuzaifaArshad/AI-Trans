@@ -6,17 +6,32 @@ import base64
 import logging
 import uuid
 from datetime import datetime
+import io
 
-from ..core.groq_client import groq_client
-from ..core.translator import translator
-from ..core.emotion_analyzer import emotion_analyzer
-from ..core.tts_service import tts_service
+from ..services.groq_client import groq_client
+from ..services.chat_service import ChatService
 from ..db.database import get_db
-from ..db.models import ChatSession, Message
 from sqlalchemy.orm import Session
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+async def translate_text_simple(text: str, target_language: str) -> str:
+    """Simple translation using Groq (placeholder)"""
+    try:
+        # Simple prompt-based translation
+        response = groq_client.chat.completions.create(
+            model="mixtral-8x7b-32768",
+            messages=[
+                {"role": "user", "content": f"Translate this text to {target_language}: {text}"}
+            ],
+            max_tokens=1000,
+            temperature=0.1
+        )
+        return response.choices[0].message.content.strip()
+    except Exception as e:
+        logger.error(f"Translation error: {e}")
+        return text  # Return original text if translation fails
 
 # Active WebSocket connections
 class ConnectionManager:
@@ -201,9 +216,16 @@ async def handle_voice_message(user_id: str, message: dict):
         audio_bytes = base64.b64decode(audio_data)
         
         # Step 1: Transcribe audio
-        transcription_result = await groq_client.transcribe_audio(audio_bytes, user_language)
-        transcribed_text = transcription_result.get('text', '')
-        detected_language = transcription_result.get('language', user_language)
+        # Create a temporary file for audio processing
+        with io.BytesIO(audio_bytes) as audio_file:
+            audio_file.name = "audio.wav"
+            transcription = groq_client.audio.transcriptions.create(
+                file=audio_file,
+                model="whisper-large-v3",
+                language=user_language if user_language != 'auto' else None
+            )
+            transcribed_text = transcription.text
+            detected_language = user_language  # Simplified for now
         
         if not transcribed_text.strip():
             await manager.send_personal_message(user_id, {
@@ -212,8 +234,8 @@ async def handle_voice_message(user_id: str, message: dict):
             })
             return
         
-        # Step 2: Detect emotion
-        emotion = await emotion_analyzer.analyze_emotion(transcribed_text)
+        # Step 2: Simple emotion detection (placeholder)
+        emotion = 'neutral'  # Simplified for now
         
         # Step 3: Send original transcription to sender
         await manager.send_personal_message(user_id, {
@@ -234,24 +256,14 @@ async def handle_voice_message(user_id: str, message: dict):
             
             target_language = target_user.get('listen_language', 'en')
             
-            # Translate if needed
+            # Translate if needed (simplified)
             if detected_language != target_language:
-                translated_text = await translator.translate_text(
-                    transcribed_text,
-                    source_lang=detected_language,
-                    target_lang=target_language
-                )
+                # Simple translation using Groq (placeholder)
+                translated_text = await translate_text_simple(transcribed_text, target_language)
             else:
                 translated_text = transcribed_text
             
-            # Step 6: Generate TTS audio
-            tts_result = await tts_service.generate_speech(
-                translated_text,
-                target_language,
-                voice_style=emotion
-            )
-            
-            # Step 7: Send translated message with audio to target user
+            # Step 6: Send translated message to target user
             await manager.send_personal_message(target_user['id'], {
                 'type': 'room_message',
                 'content': translated_text,
@@ -262,18 +274,8 @@ async def handle_voice_message(user_id: str, message: dict):
                 'speaker_name': user_name,
                 'timestamp': datetime.now().isoformat(),
                 'emotion': emotion,
-                'audio_url': tts_result.get('audio_url') if tts_result else None,
                 'room_code': room_code
             })
-            
-            # Also send TTS audio separately for immediate playback
-            if tts_result and tts_result.get('audio_url'):
-                await manager.send_personal_message(target_user['id'], {
-                    'type': 'tts_audio',
-                    'audio_url': tts_result['audio_url'],
-                    'text': translated_text,
-                    'language': target_language
-                })
         
         logger.info(f"Voice message processed: {user_name} in room {room_code}")
         
@@ -295,8 +297,8 @@ async def handle_text_message(user_id: str, message: dict):
         if not content or not room_code:
             raise ValueError("Missing content or room_code")
         
-        # Step 1: Detect emotion
-        emotion = await emotion_analyzer.analyze_emotion(content)
+        # Step 1: Simple emotion detection (placeholder)
+        emotion = 'neutral'  # Simplified for now
         
         # Step 2: Get room users and their language preferences
         room_users = manager.get_room_users(room_code)
@@ -310,22 +312,11 @@ async def handle_text_message(user_id: str, message: dict):
             
             # Translate if needed
             if user_language != target_language:
-                translated_content = await translator.translate_text(
-                    content,
-                    source_lang=user_language,
-                    target_lang=target_language
-                )
+                translated_content = await translate_text_simple(content, target_language)
             else:
                 translated_content = content
             
-            # Step 4: Generate TTS audio for translated text
-            tts_result = await tts_service.generate_speech(
-                translated_content,
-                target_language,
-                voice_style=emotion
-            )
-            
-            # Step 5: Send translated message to target user
+            # Step 4: Send translated message to target user
             await manager.send_personal_message(target_user['id'], {
                 'type': 'room_message',
                 'content': translated_content,
@@ -336,18 +327,8 @@ async def handle_text_message(user_id: str, message: dict):
                 'speaker_name': user_name,
                 'timestamp': datetime.now().isoformat(),
                 'emotion': emotion,
-                'audio_url': tts_result.get('audio_url') if tts_result else None,
                 'room_code': room_code
             })
-            
-            # Also send TTS audio separately for immediate playback
-            if tts_result and tts_result.get('audio_url'):
-                await manager.send_personal_message(target_user['id'], {
-                    'type': 'tts_audio',
-                    'audio_url': tts_result['audio_url'],
-                    'text': translated_content,
-                    'language': target_language
-                })
         
         logger.info(f"Text message processed: {user_name} in room {room_code}")
         
