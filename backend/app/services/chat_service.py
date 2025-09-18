@@ -1,16 +1,16 @@
 """
-Chat service for conversational AI using Groq Chat API.
+Chat service for conversational AI using OpenAI Chat API.
 """
 from typing import List, Dict, Any
-from app.services.groq_client import groq_client
 from app.models.chat_models import ChatMessage
+from app.services.stt_service import get_openai_client
 
 async def generate_chat_response(model: str, messages: List[ChatMessage]) -> str:
     """
-    Generate AI response using Groq Chat Completions API.
+    Generate AI response using OpenAI Chat Completions API.
     
     Args:
-        model: Groq model name (e.g., "llama3-8b-8192")
+        model: OpenAI model name (e.g., "gpt-4o-mini")
         messages: List of chat messages with role and content
         
     Returns:
@@ -19,39 +19,39 @@ async def generate_chat_response(model: str, messages: List[ChatMessage]) -> str
     Raises:
         Exception: For API errors or response parsing issues
     """
-    # Convert Pydantic models to dict format for Groq API
+    # Convert Pydantic models to dict format for OpenAI API
     message_dicts = [{"role": msg.role, "content": msg.content} for msg in messages]
-    
-    # Call Groq Chat Completions API
-    response = groq_client.chat.completions.create(
+
+    client = get_openai_client()
+
+    response = client.chat.completions.create(
         model=model,
         messages=message_dicts,
         temperature=0.7,
         max_tokens=512
     )
-    
-    # Extract the assistant's reply
-    if hasattr(response, 'choices') and response.choices:
+
+    if hasattr(response, "choices") and response.choices:
         choice = response.choices[0]
-        if hasattr(choice, 'message') and hasattr(choice.message, 'content'):
+        if hasattr(choice, "message") and hasattr(choice.message, "content"):
             return choice.message.content
-    
+
     # Fallback for different response formats
     if isinstance(response, dict):
-        choices = response.get('choices', [])
+        choices = response.get("choices", [])
         if choices:
-            message = choices[0].get('message', {})
-            return message.get('content', '')
-    
-    raise Exception("Unable to extract response from Groq API")
+            message = choices[0].get("message", {})
+            return message.get("content", "")
 
-async def transcribe_and_chat(audio_file, model: str = "llama3-8b-8192") -> Dict[str, str]:
+    raise Exception("Unable to extract response from OpenAI API")
+
+async def transcribe_and_chat(audio_file, model: str = "gpt-4o-mini") -> Dict[str, str]:
     """
     Transcribe audio and generate AI chat response.
     
     Args:
         audio_file: Uploaded audio file
-        model: Groq model name for chat completion
+    model: OpenAI model name for chat completion
         
     Returns:
         dict: Contains transcription and AI reply

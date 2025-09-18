@@ -7,7 +7,7 @@ from typing import Dict, List, Set
 import json
 import asyncio
 import logging
-from groq import Groq
+from openai import OpenAI
 import os
 
 router = APIRouter()
@@ -67,35 +67,35 @@ class MultiLanguageManager:
 # Global manager instance
 multi_lang_manager = MultiLanguageManager()
 
-# Initialize Groq client
-groq_client = None
+# Initialize OpenAI client
+openai_client = None
 try:
-    groq_api_key = os.getenv("GROQ_API_KEY")
-    if groq_api_key:
-        groq_client = Groq(api_key=groq_api_key)
+    openai_api_key = os.getenv("OPENAI_API_KEY")
+    if openai_api_key:
+        openai_client = OpenAI(api_key=openai_api_key)
 except Exception as e:
-    logging.warning(f"Failed to initialize Groq client: {e}")
+    logging.warning(f"Failed to initialize OpenAI client: {e}")
 
 async def translate_text(text: str, target_language: str) -> str:
-    """Simple translation using Groq"""
+    """Simple translation using OpenAI Chat API"""
     print(f"translate_text called: text='{text}', target_language='{target_language}'")
     
-    if not groq_client:
-        print("Groq client not initialized, returning original text")
+    if not openai_client:
+        print("OpenAI client not initialized, returning original text")
         return text
         
     try:
         # Simple translation prompt
         prompt = f"Translate this text to {target_language}. Only return the translation, no explanation:\n\n{text}"
         print(f"Translation prompt: {prompt}")
-        
-        response = groq_client.chat.completions.create(
-            model="llama-3.1-8b-instant",
+
+        response = openai_client.chat.completions.create(
+            model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
             max_tokens=512,
             temperature=0.3
         )
-        
+
         translated = response.choices[0].message.content.strip()
         print(f"Translation result: '{translated}'")
         return translated

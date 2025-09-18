@@ -8,24 +8,30 @@ import uuid
 from datetime import datetime
 import io
 
-from ..services.groq_client import groq_client
-from ..services.chat_service import ChatService
+from openai import OpenAI
 from ..db.database import get_db
 from sqlalchemy.orm import Session
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+openai_client = None
+try:
+    openai_client = OpenAI()
+except Exception:
+    openai_client = None
+
 async def translate_text_simple(text: str, target_language: str) -> str:
-    """Simple translation using Groq (placeholder)"""
+    """Simple translation using OpenAI Chat API"""
     try:
-        # Simple prompt-based translation
-        response = groq_client.chat.completions.create(
-            model="mixtral-8x7b-32768",
+        if not openai_client:
+            return text
+        response = openai_client.chat.completions.create(
+            model="gpt-4o-mini",
             messages=[
                 {"role": "user", "content": f"Translate this text to {target_language}: {text}"}
             ],
-            max_tokens=1000,
+            max_tokens=400,
             temperature=0.1
         )
         return response.choices[0].message.content.strip()
@@ -215,16 +221,16 @@ async def handle_voice_message(user_id: str, message: dict):
         # Decode audio
         audio_bytes = base64.b64decode(audio_data)
         
-        # Step 1: Transcribe audio
-        # Create a temporary file for audio processing
+        # Step 1: Transcribe audio with OpenAI Whisper
+        if not openai_client:
+            raise RuntimeError("OpenAI client not initialized")
         with io.BytesIO(audio_bytes) as audio_file:
-            audio_file.name = "audio.wav"
-            transcription = groq_client.audio.transcriptions.create(
+            audio_file.name = "audio.webm"
+            transcription = openai_client.audio.transcriptions.create(
                 file=audio_file,
-                model="whisper-large-v3",
-                language=user_language if user_language != 'auto' else None
+                model="whisper-1"
             )
-            transcribed_text = transcription.text
+            transcribed_text = getattr(transcription, 'text', str(transcription)).strip()
             detected_language = user_language  # Simplified for now
         
         if not transcribed_text.strip():

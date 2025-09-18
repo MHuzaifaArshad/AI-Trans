@@ -1,28 +1,29 @@
 
 """
-Chat routes for LLM interactions using Groq API.
+Chat routes for LLM interactions using OpenAI API.
 """
 from fastapi import APIRouter, Depends, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 from app.auth import verify_api_key
 from app.models.chat_models import ChatTestRequest, ChatRequest
-from app.services.groq_client import groq_client
 from app.services.chat_service import generate_chat_response, transcribe_and_chat
+from openai import OpenAI
 
 router = APIRouter()
 
 @router.post("/chat-test", dependencies=[Depends(verify_api_key)])
 async def chat_test(request: ChatTestRequest):
     """
-    Secured endpoint to test Groq chat completion.
-    Accepts model and message, returns Groq raw response.
+    Secured endpoint to test OpenAI chat completion.
+    Accepts model and message, returns OpenAI raw response.
     """
     try:
-        groq_response = groq_client.chat.completions.create(
-            model=request.model,
+        client = OpenAI()
+        resp = client.chat.completions.create(
+            model=request.model or "gpt-4o-mini",
             messages=[{"role": "user", "content": request.message}]
         )
-        return groq_response
+        return resp
     except Exception as e:
         return JSONResponse(
             status_code=500, 
@@ -32,14 +33,15 @@ async def chat_test(request: ChatTestRequest):
 @router.post("/chat", dependencies=[Depends(verify_api_key)])
 async def chat(request: ChatRequest):
     """
-    Secured endpoint for conversational AI using Groq Chat API.
+    Secured endpoint for conversational AI using OpenAI Chat API.
     Accepts model and messages, returns AI-generated reply.
     """
     try:
-        ai_reply = await generate_chat_response(request.model, request.messages)
+        model = request.model or "gpt-4o-mini"
+        ai_reply = await generate_chat_response(model, request.messages)
         return {
             "status": "success",
-            "model": request.model,
+            "model": model,
             "reply": ai_reply
         }
     except Exception as e:
@@ -51,7 +53,7 @@ async def chat(request: ChatRequest):
 @router.post("/transcribe-and-chat", dependencies=[Depends(verify_api_key)])
 async def transcribe_and_chat_endpoint(
     file: UploadFile = File(...),
-    model: str = Form(default="llama3-8b-8192")
+    model: str = Form(default="gpt-4o-mini")
 ):
     """
     Secured endpoint that combines transcription and chat.

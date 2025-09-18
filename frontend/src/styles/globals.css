@@ -107,6 +107,22 @@
     display: none;
   }
 }
+/* Dark Glassmorphism Design */
+.glass-dark-panel {
+  @apply bg-black/40 backdrop-blur-xl border border-gray-700/50 rounded-2xl shadow-2xl shadow-black/50;
+}
+
+.dark-input {
+  @apply w-full px-4 py-4 bg-black/30 border border-gray-700/50 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-600 focus:border-gray-600 transition-all duration-300 backdrop-blur-sm;
+}
+
+.dark-btn-primary {
+  @apply px-6 py-4 bg-gray-800/80 hover:bg-gray-700/80 text-white font-semibold rounded-xl transition-all duration-300 backdrop-blur-sm border border-gray-700/50 hover:border-gray-600/50 transform hover:scale-[1.02] hover:shadow-lg hover:shadow-gray-800/25;
+}
+
+.dark-action-btn {
+  @apply p-3 bg-black/30 hover:bg-gray-800/50 text-gray-300 hover:text-white rounded-xl transition-all duration-300 border border-gray-700/30 hover:border-gray-600/50 backdrop-blur-sm;
+}
 
 /* Custom animations */
 @keyframes typing {
